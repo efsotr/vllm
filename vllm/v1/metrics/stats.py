@@ -11,6 +11,7 @@ from vllm.compilation.cuda_graph import CUDAGraphStat
 from vllm.logger import init_logger
 from vllm.v1.metrics.cache_hit_source import CacheHitSource
 from vllm.v1.metrics.perf import PerfStats
+from vllm.v1.outputs import SpecDecodeStep
 from vllm.v1.spec_decode.metrics import SpecDecodingStats
 
 logger = init_logger(__name__)
@@ -352,7 +353,7 @@ class RequestSpecDecodeMetrics:
 
     Accumulates, over one sequence's verify steps, a histogram of accepted
     draft-token counts (``j``, draft-only) and the total number of proposed
-    draft tokens. When ``detailed`` is requested it also records the ordered
+    draft tokens. At the ``detailed`` and ``full`` levels it also records the ordered
     per-step accepted/proposed sequences (``summary`` omits them). Tracked per
     engine ``Request`` (one per sampled sequence, so ``n > 1`` yields one per
     child), surfaced via ``EngineCoreOutput`` and the response
@@ -367,9 +368,9 @@ class RequestSpecDecodeMetrics:
         num_draft_tokens: Total proposed draft tokens, after the
             grammar-invalidated (``num_invalid_spec_tokens``) adjustment.
         per_step_accepted: Ordered accepted-draft count per verify step
-            (``detailed`` only; empty otherwise).
+            (``detailed`` or ``full``; empty otherwise).
         per_step_drafted: Ordered proposed-draft count per verify step
-            (``detailed`` only; empty otherwise).
+            (``detailed`` or ``full``; empty otherwise).
     """
 
     num_spec_tokens: int
@@ -377,6 +378,7 @@ class RequestSpecDecodeMetrics:
     num_draft_tokens: int = 0
     per_step_accepted: list[int] = field(default_factory=list)
     per_step_drafted: list[int] = field(default_factory=list)
+    full_steps: list[SpecDecodeStep] = field(default_factory=list)
 
     @classmethod
     def new(cls, num_spec_tokens: int) -> "RequestSpecDecodeMetrics":
@@ -386,13 +388,19 @@ class RequestSpecDecodeMetrics:
         )
 
     def observe(
-        self, num_draft_tokens: int, num_accepted: int, detailed: bool = False
+        self,
+        num_draft_tokens: int,
+        num_accepted: int,
+        detailed: bool = False,
+        full_step: SpecDecodeStep | None = None,
     ) -> None:
         self.histogram[num_accepted] += 1
         self.num_draft_tokens += num_draft_tokens
         if detailed:
             self.per_step_accepted.append(num_accepted)
             self.per_step_drafted.append(num_draft_tokens)
+        if full_step is not None:
+            self.full_steps.append(full_step)
 
     def to_dict(self) -> dict[str, Any]:
         """Payload matching ``SpeculativeDecodingMetrics`` for the response.
@@ -401,7 +409,7 @@ class RequestSpecDecodeMetrics:
         ``j`` (length ``num_spec_tokens + 1``). ``mean_acceptance_length``
         includes the bonus token (``j + 1``); ``draft_acceptance_rate`` is
         draft-only, full precision. Per-step arrays are included only when
-        populated (``detailed`` level).
+        populated.
         """
         num_spec_steps = sum(self.histogram)
         num_accepted = sum(j * count for j, count in enumerate(self.histogram))
@@ -419,6 +427,20 @@ class RequestSpecDecodeMetrics:
         if self.per_step_accepted:
             result["per_step_accepted"] = self.per_step_accepted
             result["per_step_drafted"] = self.per_step_drafted
+        if self.full_steps:
+            result["draft_propose_token_ids"] = [
+                step.draft_propose_token_ids for step in self.full_steps
+            ]
+            if self.full_steps[0].target_propose_token_ids_logp is not None:
+                result["target_propose_token_ids_logp"] = [
+                    step.target_propose_token_ids_logp for step in self.full_steps
+                ]
+                result["target_top_k_logp"] = [
+                    step.target_top_k_logp for step in self.full_steps
+                ]
+                result["target_top_k_ids"] = [
+                    step.target_top_k_ids for step in self.full_steps
+                ]
         return result
 
 

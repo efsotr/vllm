@@ -1666,6 +1666,16 @@ class VllmConfig:
             )
 
         if (
+            self.observability_config.per_request_spec_decode_metrics == "full"
+            and self.model_config is not None
+            and self.observability_config.target_draft_token_top_k_prob
+            > self.model_config.get_vocab_size()
+        ):
+            raise ValueError(
+                "--target-draft-token-top-k-prob exceeds the vocabulary size."
+            )
+
+        if (
             self.model_config is not None
             and self.model_config.multimodal_config is not None
             and self.model_config.multimodal_config.mm_tensor_ipc == "torch_shm"

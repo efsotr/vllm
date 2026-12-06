@@ -2145,7 +2145,12 @@ class Scheduler(SchedulerInterface):
                     request.spec_decode_metrics.observe(
                         num_draft_tokens=adj_draft_tokens,
                         num_accepted=num_accepted,
-                        detailed=self.spec_decode_metrics_level == "detailed",
+                        detailed=self.spec_decode_metrics_level in ("detailed", "full"),
+                        full_step=(
+                            model_runner_output.spec_decode_steps.get(req_id)
+                            if model_runner_output.spec_decode_steps is not None
+                            else None
+                        ),
                     )
 
             # Free encoder inputs only after the step has actually executed.

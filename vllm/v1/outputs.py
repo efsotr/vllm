@@ -261,6 +261,14 @@ class ECConnectorOutput:
         )
 
 
+@dataclass
+class SpecDecodeStep:
+    draft_propose_token_ids: list[int]
+    target_propose_token_ids_logp: list[float | None] | None = None
+    target_top_k_logp: list[list[float | None]] | None = None
+    target_top_k_ids: list[list[int]] | None = None
+
+
 # ModelRunnerOutput is serialized and sent to the scheduler process.
 # This is expensive for torch.Tensor so prefer to use list instead.
 @dataclass
@@ -309,6 +317,8 @@ class ModelRunnerOutput:
 
     # ``None`` when ``return_sampling_mask`` is off.
     sampling_masks: SamplingMaskLists | None = None
+
+    spec_decode_steps: dict[str, SpecDecodeStep] | None = None
 
     @staticmethod
     def with_kv_conn_output_only(

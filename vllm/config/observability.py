@@ -47,7 +47,9 @@ class ObservabilityConfig:
     Note that collecting detailed timing information for each request can be
     expensive."""
 
-    per_request_spec_decode_metrics: Literal["none", "summary", "detailed"] = "none"
+    per_request_spec_decode_metrics: Literal["none", "summary", "detailed", "full"] = (
+        "none"
+    )
     """Include per-request speculative-decoding acceptance metrics in the
     response under `metrics.speculative_decoding`. `none` disables; `summary` adds mean
     acceptance length, draft acceptance rate, and the step-by-draft-length
@@ -57,7 +59,13 @@ class ObservabilityConfig:
     unless speculative decoding is enabled. Independent of `--disable-log-stats`.
     This is the per-request response-body counterpart of the aggregate
     `vllm:spec_decode_*` Prometheus metrics. The response field is experimental
-    and its shape may change in a future release."""
+    and its shape may change in a future release. `full` also records the
+    draft token IDs at each verification step."""
+
+    target_draft_token_top_k_prob: int = Field(default=-1, ge=-1)
+    """With full speculative metrics, report raw target logprobs for the draft
+    token and the top k target candidates at each draft position. -1 disables
+    scoring. 0 reports only the draft token scores (empty top-k rows)."""
 
     kv_cache_metrics: bool = False
     """Enable KV cache residency metrics (lifetime, idle time, reuse gaps).

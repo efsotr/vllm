@@ -188,6 +188,7 @@ from vllm.v1.spec_decode.ngram_proposer_gpu import (
     update_ngram_gpu_tensors_incremental,
     update_scheduler_for_invalid_drafts,
 )
+from vllm.v1.spec_decode.request_metrics import collect_spec_decode_steps
 from vllm.v1.spec_decode.step3p5 import Step3p5MTPProposer
 from vllm.v1.spec_decode.suffix_decoding import SuffixDecodingProposer
 from vllm.v1.spec_decode.utils import update_num_computed_tokens_for_batch_change
@@ -4330,6 +4331,21 @@ class GPUModelRunner(
         # Clear ephemeral state.
         self.execute_model_state = None
 
+        spec_decode_steps = None
+        if (
+            self.observability_config.per_request_spec_decode_metrics == "full"
+            and spec_decode_metadata is not None
+        ):
+            spec_decode_steps = collect_spec_decode_steps(
+                self.input_batch.req_ids,
+                spec_decode_metadata.num_draft_tokens,
+                spec_decode_metadata.draft_token_ids,
+                logits,
+                spec_decode_metadata.target_logits_indices,
+                self.num_spec_tokens,
+                self.observability_config.target_draft_token_top_k_prob,
+            )
+
         # Apply structured output bitmasks if present.
         if grammar_output is not None:
             apply_grammar_bitmask(
@@ -4527,6 +4543,7 @@ class GPUModelRunner(
                 if self.supports_mm_inputs
                 else None,
                 num_nans_in_logits=num_nans_in_logits,
+                spec_decode_steps=spec_decode_steps,
                 cudagraph_stats=cudagraph_stats,
             )
 

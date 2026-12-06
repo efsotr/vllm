@@ -39,7 +39,7 @@ from vllm.distributed.aux_output_connector.worker import (
     AuxOutputWorkerConnector,
     get_aux_output_connector,
 )
-from vllm.distributed.parallel_state import get_dcp_group, get_pp_group
+from vllm.distributed.parallel_state import get_dcp_group, get_pp_group, get_tp_group
 from vllm.forward_context import BatchDescriptor, set_forward_context
 from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.all2all_utils import get_ep_all2all_manager
@@ -75,7 +75,9 @@ from vllm.v1.outputs import (
     DraftTokenIds,
     ECConnectorOutput,
     ModelRunnerOutput,
+    SpecDecodeStep,
 )
+from vllm.v1.spec_decode.request_metrics import collect_spec_decode_steps
 from vllm.v1.watermarking import create_watermarker
 from vllm.v1.watermarking.gpu_sampler import GPUWatermarkSampler
 from vllm.v1.watermarking.spec_decode import (
@@ -161,6 +163,7 @@ from vllm.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
 )
 from vllm.v1.worker.gpu.spec_decode.rejection_sampler import (
     RejectionSampler,
+    gather_draft_sampled,
     get_max_chunk_logits,
 )
 from vllm.v1.worker.gpu.spec_decode.speculator import DraftModelSpeculator
@@ -1589,11 +1592,58 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         )
         return block_tables, slot_mappings
 
+    def _collect_spec_decode_steps(
+        self, logits: torch.Tensor, input_batch: InputBatch
+    ) -> dict[str, SpecDecodeStep]:
+        # Adaptive verification can change the per-request offsets on device.
+        offsets = (
+            input_batch.cu_num_logits.tolist()
+            if self.adaptive_verification is not None
+            else input_batch.cu_num_logits_np.tolist()
+        )
+        bonus = self.model_state.num_new_sampled_tokens_per_step
+        draft_lengths = [
+            end - start - bonus for start, end in zip(offsets, offsets[1:])
+        ]
+        rows = async_tensor_h2d(
+            np.array(
+                [
+                    row
+                    for start, length in zip(offsets, draft_lengths)
+                    for row in range(start, start + length)
+                ],
+                dtype=np.int64,
+            ),
+            device=self.device,
+        )
+        draft_ids = input_batch.input_ids.new_empty(0)
+        if rows.numel():
+            draft_sampled, _ = gather_draft_sampled(
+                input_batch.input_ids,
+                input_batch.positions,
+                input_batch.logits_indices,
+                input_batch.expanded_idx_mapping,
+                input_batch.expanded_local_pos,
+                self.req_states.prefill_len.gpu,
+            )
+            draft_ids = draft_sampled[rows + bonus]
+
+        return collect_spec_decode_steps(
+            input_batch.req_ids,
+            draft_lengths,
+            draft_ids,
+            logits,
+            rows,
+            self.num_speculative_steps,
+            self.observability_config.target_draft_token_top_k_prob,
+        )
+
     def sample(
         self,
         hidden_states: torch.Tensor,
         input_batch: InputBatch,
         grammar_output: GrammarOutput | None,
+        spec_decode_steps: dict[str, SpecDecodeStep] | None = None,
     ) -> tuple[SamplerOutput, torch.Tensor, torch.Tensor]:
         shard_metadata = None
         global_input_batch = input_batch
@@ -1613,6 +1663,21 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         else:
             sample_hidden_states = hidden_states[input_batch.logits_indices]
             logits = self.model.compute_logits(sample_hidden_states)
+
+        if spec_decode_steps is not None:
+            spec_decode_steps.update(
+                self._collect_spec_decode_steps(logits, input_batch)
+            )
+            if shard_metadata is not None:
+                tp_group = get_tp_group()
+                shards: list[dict[str, SpecDecodeStep]] = [
+                    {} for _ in range(tp_group.world_size)
+                ]
+                torch.distributed.all_gather_object(
+                    shards, spec_decode_steps, group=tp_group.cpu_group
+                )
+                for shard in shards:
+                    spec_decode_steps.update(shard)
 
         invalid_drafts = None
         # A diffusion prefill has no logit rows even when a bitmask row
@@ -2134,8 +2199,15 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self.pcp_manager.restore_for_sampling(hidden_states, aux_hidden_states)
             )
 
+        spec_decode_steps: dict[str, SpecDecodeStep] | None = None
+        if (
+            self.observability_config.per_request_spec_decode_metrics == "full"
+            and input_batch.num_draft_tokens_per_req is not None
+        ):
+            spec_decode_steps = {}
+
         sampler_output, num_sampled, num_rejected = self.sample(
-            hidden_states, input_batch, grammar_output
+            hidden_states, input_batch, grammar_output, spec_decode_steps
         )
 
         if self.pp_handler is not None:
@@ -2174,6 +2246,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             sampled_token_ids=None,  # type: ignore
             prompt_logprobs_dict=prompt_logprobs_dict,  # type: ignore[arg-type]
             prompt_token_id_logprobs_dict=prompt_token_id_logprobs_dict,
+            spec_decode_steps=spec_decode_steps,
             cudagraph_stats=cudagraph_stats,
         )
         pending_aux_output = None

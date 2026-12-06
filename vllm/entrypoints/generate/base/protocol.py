@@ -114,9 +114,21 @@ class SpeculativeDecodingMetrics(OpenAIBaseModel):
     num_accepted_draft_tokens: int
     num_draft_tokens: int
     num_spec_tokens: int
-    # Ordered per-verify-step arrays; populated only at the `detailed` level.
+    # Ordered per-verify-step arrays for detailed and full metrics.
     per_step_accepted: list[int] | None = None
     per_step_drafted: list[int] | None = None
+    draft_propose_token_ids: list[list[int]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    target_propose_token_ids_logp: list[list[float | None]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    target_top_k_logp: list[list[list[float | None]]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    target_top_k_ids: list[list[list[int]]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PerRequestMetrics(OpenAIBaseModel):
