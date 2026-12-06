@@ -12,9 +12,9 @@ from vllm.v1.outputs import SpecDecodeStep
 
 @dataclass
 class TargetProbabilityRequest:
-    rows: torch.Tensor
-    draft_ids: torch.Tensor
     top_k: int
+    # V2 indexes the verifier's packed logits. V1 already has draft-only probabilities.
+    packed_draft_rows: tuple[torch.Tensor, torch.Tensor] | None = None
     scores: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
 
 

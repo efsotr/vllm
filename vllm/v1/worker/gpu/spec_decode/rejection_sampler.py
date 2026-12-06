@@ -367,7 +367,7 @@ class RejectionSampler:
                 draft_ids = draft_sampled[lo + rows + bonus_tokens]
                 if target_top_k >= 0:
                     probability_request = TargetProbabilityRequest(
-                        rows, draft_ids, target_top_k
+                        target_top_k, packed_draft_rows=(rows, draft_ids)
                     )
             # draft_logits uses persistent request-state indices and stays global.
             processed_logits, sampled, num_sampled = self._verify(

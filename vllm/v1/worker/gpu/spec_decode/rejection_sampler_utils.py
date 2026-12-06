@@ -1178,10 +1178,12 @@ def rejection_sample(
     if target_probability_request is not None:
         # Reuse the verifier's block statistics for the selected token probabilities.
         request = target_probability_request
-        normalizers = target_logits.new_empty(request.rows.numel(), dtype=torch.float32)
-        if request.rows.numel():
-            _target_log_normalizers_kernel[(request.rows.numel(),)](
-                request.rows,
+        assert request.packed_draft_rows is not None
+        draft_rows, proposed_ids = request.packed_draft_rows
+        normalizers = target_logits.new_empty(draft_rows.numel(), dtype=torch.float32)
+        if draft_rows.numel():
+            _target_log_normalizers_kernel[(draft_rows.numel(),)](
+                draft_rows,
                 target_local_max,
                 target_local_sumexp,
                 normalizers,
@@ -1190,12 +1192,12 @@ def rejection_sample(
             )
         proposals = normalizers.new_empty(normalizers.shape)
         top_probs = normalizers.new_empty((normalizers.numel(), request.top_k))
-        top_ids = request.rows.new_empty((normalizers.numel(), request.top_k))
+        top_ids = draft_rows.new_empty((normalizers.numel(), request.top_k))
         # Bound the temporary logits allocation while selecting top candidates.
-        for offset in range(0, request.rows.numel(), 256):
+        for offset in range(0, draft_rows.numel(), 256):
             chunk = slice(offset, offset + 256)
-            rows = request.rows[chunk]
-            draft_ids = request.draft_ids[chunk].long()
+            rows = draft_rows[chunk]
+            draft_ids = proposed_ids[chunk].long()
             lse = normalizers[chunk]
             proposal_logits = target_logits[rows, draft_ids.clamp(0, vocab_size - 1)]
             proposal_logits = proposal_logits.masked_fill(

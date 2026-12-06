@@ -4344,12 +4344,7 @@ class GPUModelRunner(
         probability_request = None
         top_k = self.observability_config.target_draft_token_top_k_prob
         if collect_full and top_k >= 0:
-            assert spec_decode_metadata is not None
-            probability_request = TargetProbabilityRequest(
-                spec_decode_metadata.target_logits_indices,
-                spec_decode_metadata.draft_token_ids,
-                top_k,
-            )
+            probability_request = TargetProbabilityRequest(top_k)
 
         # Apply structured output bitmasks if present.
         if grammar_output is not None:
