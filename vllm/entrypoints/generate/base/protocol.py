@@ -120,10 +120,10 @@ class SpeculativeDecodingMetrics(OpenAIBaseModel):
     draft_propose_token_ids: list[list[int]] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    target_propose_token_ids_logp: list[list[float | None]] | None = Field(
+    target_propose_token_ids_p: list[list[float | None]] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    target_top_k_logp: list[list[list[float | None]]] | None = Field(
+    target_top_k_p: list[list[list[float | None]]] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     target_top_k_ids: list[list[list[int]]] | None = Field(

@@ -188,7 +188,10 @@ from vllm.v1.spec_decode.ngram_proposer_gpu import (
     update_ngram_gpu_tensors_incremental,
     update_scheduler_for_invalid_drafts,
 )
-from vllm.v1.spec_decode.request_metrics import collect_spec_decode_steps
+from vllm.v1.spec_decode.request_metrics import (
+    TargetProbabilityRequest,
+    collect_spec_decode_steps,
+)
 from vllm.v1.spec_decode.step3p5 import Step3p5MTPProposer
 from vllm.v1.spec_decode.suffix_decoding import SuffixDecodingProposer
 from vllm.v1.spec_decode.utils import update_num_computed_tokens_for_batch_change
@@ -3439,6 +3442,7 @@ class GPUModelRunner(
         self,
         logits: torch.Tensor | None,
         spec_decode_metadata: SpecDecodeMetadata | None,
+        target_probability_request: TargetProbabilityRequest | None = None,
     ) -> SamplerOutput:
         # Sample the next token and get logprobs if needed.
         sampling_metadata = self.input_batch.sampling_metadata
@@ -3463,6 +3467,7 @@ class GPUModelRunner(
             draft_probs,
             logits,
             sampling_metadata,
+            target_probability_request=target_probability_request,
         )
         return sampler_output
 
@@ -4332,18 +4337,18 @@ class GPUModelRunner(
         self.execute_model_state = None
 
         spec_decode_steps = None
-        if (
+        collect_full = (
             self.observability_config.per_request_spec_decode_metrics == "full"
             and spec_decode_metadata is not None
-        ):
-            spec_decode_steps = collect_spec_decode_steps(
-                self.input_batch.req_ids,
-                spec_decode_metadata.num_draft_tokens,
-                spec_decode_metadata.draft_token_ids,
-                logits,
+        )
+        probability_request = None
+        top_k = self.observability_config.target_draft_token_top_k_prob
+        if collect_full and top_k >= 0:
+            assert spec_decode_metadata is not None
+            probability_request = TargetProbabilityRequest(
                 spec_decode_metadata.target_logits_indices,
-                self.num_spec_tokens,
-                self.observability_config.target_draft_token_top_k_prob,
+                spec_decode_metadata.draft_token_ids,
+                top_k,
             )
 
         # Apply structured output bitmasks if present.
@@ -4353,7 +4358,19 @@ class GPUModelRunner(
             )
 
         with record_function_or_nullcontext("gpu_model_runner: sample"):
-            sampler_output = self._sample(logits, spec_decode_metadata)
+            sampler_output = self._sample(
+                logits, spec_decode_metadata, probability_request
+            )
+
+        if collect_full:
+            assert spec_decode_metadata is not None
+            spec_decode_steps = collect_spec_decode_steps(
+                self.input_batch.req_ids,
+                spec_decode_metadata.num_draft_tokens,
+                spec_decode_metadata.draft_token_ids,
+                self.num_spec_tokens,
+                probability_request,
+            )
 
         self._update_states_after_model_execute(
             sampler_output.sampled_token_ids, scheduler_output

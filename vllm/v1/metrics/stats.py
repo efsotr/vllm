@@ -431,12 +431,12 @@ class RequestSpecDecodeMetrics:
             result["draft_propose_token_ids"] = [
                 step.draft_propose_token_ids for step in self.full_steps
             ]
-            if self.full_steps[0].target_propose_token_ids_logp is not None:
-                result["target_propose_token_ids_logp"] = [
-                    step.target_propose_token_ids_logp for step in self.full_steps
+            if self.full_steps[0].target_propose_token_ids_p is not None:
+                result["target_propose_token_ids_p"] = [
+                    step.target_propose_token_ids_p for step in self.full_steps
                 ]
-                result["target_top_k_logp"] = [
-                    step.target_top_k_logp for step in self.full_steps
+                result["target_top_k_p"] = [
+                    step.target_top_k_p for step in self.full_steps
                 ]
                 result["target_top_k_ids"] = [
                     step.target_top_k_ids for step in self.full_steps

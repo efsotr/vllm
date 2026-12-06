@@ -264,8 +264,8 @@ class ECConnectorOutput:
 @dataclass
 class SpecDecodeStep:
     draft_propose_token_ids: list[int]
-    target_propose_token_ids_logp: list[float | None] | None = None
-    target_top_k_logp: list[list[float | None]] | None = None
+    target_propose_token_ids_p: list[float | None] | None = None
+    target_top_k_p: list[list[float | None]] | None = None
     target_top_k_ids: list[list[int]] | None = None
 
 

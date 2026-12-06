@@ -9,7 +9,11 @@ import torch
 from vllm.config import SpeculativeConfig
 from vllm.config.model import PROCESSED_LOGPROBS_MODES
 from vllm.triton_utils import tl, triton
-from vllm.v1.outputs import LogprobsTensors
+from vllm.v1.outputs import LogprobsTensors, SpecDecodeStep
+from vllm.v1.spec_decode.request_metrics import (
+    TargetProbabilityRequest,
+    collect_spec_decode_steps,
+)
 from vllm.v1.spec_decode.utils import unconditional_to_conditional_rates
 from vllm.v1.watermarking.gpu_sampler import GPUWatermarkSampler
 from vllm.v1.worker.gpu.input_batch import (
@@ -254,6 +258,7 @@ class RejectionSampler:
         expanded_local_pos: torch.Tensor,
         seq_lens_upper_bound_np: np.ndarray,
         verify_draft_sampled: torch.Tensor,
+        probability_request: TargetProbabilityRequest | None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         processed_logits = self.sampler.apply_sampling_params(
             logits,
@@ -280,6 +285,7 @@ class RejectionSampler:
             self.synthetic_conditional_rates,
             use_fp64=self.sampler.use_fp64_gumbel,
             use_block_verification=self.use_block_verification,
+            target_probability_request=probability_request,
             **self._watermarking_kwargs(
                 draft_sampled, expanded_idx_mapping, expanded_local_pos
             ),
@@ -296,6 +302,9 @@ class RejectionSampler:
         max_chunk_logits: int,
         max_num_logprobs: int,
         verify_draft_sampled: torch.Tensor | None = None,
+        spec_decode_steps: dict[str, SpecDecodeStep] | None = None,
+        bonus_tokens: int = 1,
+        target_top_k: int = -1,
     ) -> tuple[
         torch.Tensor,
         torch.Tensor,
@@ -335,6 +344,31 @@ class RejectionSampler:
             hi = int(cu_num_logits_np[end])
             chunk_cu_num_logits_np = cu_num_logits_np[start : end + 1] - lo
             chunk_cu_num_logits = input_batch.cu_num_logits[start : end + 1] - lo
+            probability_request = None
+            if spec_decode_steps is not None:
+                offsets = (
+                    chunk_cu_num_logits.tolist()
+                    if self.enable_adaptive_verification
+                    else chunk_cu_num_logits_np.tolist()
+                )
+                draft_lengths = [
+                    max(0, right - left - bonus_tokens)
+                    for left, right in zip(offsets, offsets[1:])
+                ]
+                rows = torch.tensor(
+                    [
+                        row
+                        for left, length in zip(offsets, draft_lengths)
+                        for row in range(left, left + length)
+                    ],
+                    dtype=torch.long,
+                    device=logits.device,
+                )
+                draft_ids = draft_sampled[lo + rows + bonus_tokens]
+                if target_top_k >= 0:
+                    probability_request = TargetProbabilityRequest(
+                        rows, draft_ids, target_top_k
+                    )
             # draft_logits uses persistent request-state indices and stays global.
             processed_logits, sampled, num_sampled = self._verify(
                 logits[lo:hi],
@@ -348,7 +382,18 @@ class RejectionSampler:
                 input_batch.expanded_local_pos[lo:hi],
                 input_batch.seq_lens_cpu_upper_bound.numpy()[start:end],
                 verify_draft_sampled[lo:hi],
+                probability_request,
             )
+            if spec_decode_steps is not None:
+                spec_decode_steps.update(
+                    collect_spec_decode_steps(
+                        input_batch.req_ids[start:end],
+                        draft_lengths,
+                        draft_ids,
+                        self.num_speculative_steps,
+                        probability_request,
+                    )
+                )
             chunk_logprobs = self._get_logprobs_tensors(
                 sampled,
                 num_sampled,
@@ -410,6 +455,10 @@ class RejectionSampler:
         input_batch: InputBatch,
         draft_logits: torch.Tensor | None = None,
         invalid_drafts: torch.Tensor | None = None,
+        *,
+        spec_decode_steps: dict[str, SpecDecodeStep] | None = None,
+        bonus_tokens: int = 1,
+        target_top_k: int = -1,
     ) -> SamplerOutput:
         # NOTE(woosuk): We intentionally compute num_nans before sampling to make clear
         # that num_nans is computed before applying penalties and temperature.
@@ -450,6 +499,9 @@ class RejectionSampler:
             chunk_logit_limit,
             max_num_logprobs,
             verify_draft_sampled,
+            spec_decode_steps,
+            bonus_tokens,
+            target_top_k,
         )
 
         num_sampled, num_rejected = get_num_sampled_and_rejected(

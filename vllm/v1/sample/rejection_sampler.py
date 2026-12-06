@@ -28,6 +28,7 @@ from vllm.v1.sample.ops.penalties import apply_all_penalties
 from vllm.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
 from vllm.v1.sample.sampler import Sampler
 from vllm.v1.spec_decode.metadata import SpecDecodeMetadata
+from vllm.v1.spec_decode.request_metrics import TargetProbabilityRequest
 from vllm.v1.spec_decode.utils import unconditional_to_conditional_rates
 
 if TYPE_CHECKING:
@@ -111,6 +112,7 @@ class RejectionSampler(nn.Module):
         # [num_tokens + batch_size, vocab_size]
         logits: torch.Tensor,
         sampling_metadata: SamplingMetadata,
+        target_probability_request: TargetProbabilityRequest | None = None,
     ) -> SamplerOutput:
         """Args:
             metadata:
@@ -197,6 +199,7 @@ class RejectionSampler(nn.Module):
             synthetic_mode=self.synthetic_mode,
             synthetic_conditional_rates=self.synthetic_conditional_rates,
             use_fp64_gumbel=self.use_fp64_gumbel,
+            target_probability_request=target_probability_request,
         )
 
         logprobs_tensors = None
@@ -425,6 +428,7 @@ def rejection_sample(
     synthetic_mode: bool = False,
     synthetic_conditional_rates: torch.Tensor | None = None,
     use_fp64_gumbel: bool = False,
+    target_probability_request: TargetProbabilityRequest | None = None,
 ) -> torch.Tensor:
     assert draft_token_ids.ndim == 1
     assert draft_probs is None or draft_probs.ndim == 2
@@ -480,12 +484,20 @@ def rejection_sample(
             uniform_probs,
             synthetic_conditional_rates,
         )
-        if sampling_metadata.all_greedy:
+        if sampling_metadata.all_greedy and target_probability_request is None:
             return output_token_ids
 
-    # Compute probability distribution from target logits.
+    # Reuse this distribution for both verification and optional metrics.
     target_probs = target_logits.softmax(dim=-1, dtype=torch.float32)
     assert target_probs.is_contiguous()
+    if target_probability_request is not None:
+        proposals = target_probs.gather(
+            1, draft_token_ids.long().clamp_min(0)[:, None]
+        ).squeeze(1)
+        top_probs, top_ids = target_probs.topk(target_probability_request.top_k)
+        target_probability_request.scores = proposals, top_probs, top_ids
+    if sampling_metadata.all_greedy:
+        return output_token_ids
 
     # Sample recovered tokens for each position.
     # [num_tokens]

@@ -63,9 +63,9 @@ class ObservabilityConfig:
     draft token IDs at each verification step."""
 
     target_draft_token_top_k_prob: int = Field(default=-1, ge=-1)
-    """With full speculative metrics, report raw target logprobs for the draft
+    """With full speculative metrics, report verification probabilities for the draft
     token and the top k target candidates at each draft position. -1 disables
-    scoring. 0 reports only the draft token scores (empty top-k rows)."""
+    scoring. 0 reports only the draft token probabilities (empty top-k rows)."""
 
     kv_cache_metrics: bool = False
     """Enable KV cache residency metrics (lifetime, idle time, reuse gaps).

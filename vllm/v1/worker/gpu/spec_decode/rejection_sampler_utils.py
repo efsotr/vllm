@@ -3,6 +3,7 @@
 import torch
 
 from vllm.triton_utils import tl, tldevice, triton
+from vllm.v1.spec_decode.request_metrics import TargetProbabilityRequest
 from vllm.v1.worker.gpu.sample.gumbel import gumbel_block_argmax, tl_rand32
 from vllm.v1.worker.gpu.sample.watermark import philox_gumbel_block_argmax
 
@@ -224,6 +225,7 @@ def _compute_local_logits_stats_kernel(
     num_speculative_steps,
     BLOCK_SIZE: tl.constexpr,
     HAS_DRAFT_LOGITS: tl.constexpr,
+    REPORT_TARGET_PROBS: tl.constexpr,
 ):
     logit_idx = tl.program_id(0).to(tl.int64)
     draft_step_idx = tl.load(expanded_local_pos_ptr + logit_idx)
@@ -258,6 +260,16 @@ def _compute_local_logits_stats_kernel(
             target_local_max_ptr + logit_idx * target_local_max_stride + block_idx,
             value,
         )
+        if REPORT_TARGET_PROBS:
+            sumexp = tl.where(
+                value > float("-inf"), tl.sum(tl.exp(target_logits - value)), 0.0
+            )
+            tl.store(
+                target_local_sumexp_ptr
+                + logit_idx * target_local_sumexp_stride
+                + block_idx,
+                sumexp,
+            )
     else:
         # Get local target max and summed exponentials.
         target_logits = tl.load(
@@ -1012,6 +1024,29 @@ def _insert_resampled_kernel(
     )
 
 
+@triton.jit
+def _target_log_normalizers_kernel(
+    rows_ptr,
+    local_max_ptr,
+    local_sumexp_ptr,
+    output_ptr,
+    vocab_num_blocks: tl.constexpr,
+    PADDED_VOCAB_NUM_BLOCKS: tl.constexpr,
+):
+    index = tl.program_id(0)
+    row = tl.load(rows_ptr + index)
+    lse = _compute_global_logsumexp(
+        local_max_ptr,
+        vocab_num_blocks,
+        local_sumexp_ptr,
+        vocab_num_blocks,
+        row,
+        vocab_num_blocks,
+        PADDED_VOCAB_NUM_BLOCKS,
+    )
+    tl.store(output_ptr + index, lse)
+
+
 def rejection_sample(
     # [num_logits, V]
     target_logits: torch.Tensor,
@@ -1042,6 +1077,7 @@ def rejection_sample(
     watermarking: torch.Tensor | None = None,
     watermarking_skip_mask: torch.Tensor | None = None,
     watermark_key: int | None = None,
+    target_probability_request: TargetProbabilityRequest | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     assert target_logits.ndim == 2 and target_logits.stride(-1) == 1
     assert draft_logits is None or (
@@ -1136,7 +1172,41 @@ def rejection_sample(
         num_speculative_steps,
         BLOCK_SIZE=VOCAB_BLOCK_SIZE,
         HAS_DRAFT_LOGITS=has_draft_logits,
+        REPORT_TARGET_PROBS=target_probability_request is not None,
     )
+
+    if target_probability_request is not None:
+        # Reuse the verifier's block statistics for the selected token probabilities.
+        request = target_probability_request
+        normalizers = target_logits.new_empty(request.rows.numel(), dtype=torch.float32)
+        if request.rows.numel():
+            _target_log_normalizers_kernel[(request.rows.numel(),)](
+                request.rows,
+                target_local_max,
+                target_local_sumexp,
+                normalizers,
+                vocab_num_blocks,
+                padded_vocab_num_blocks,
+            )
+        proposals = normalizers.new_empty(normalizers.shape)
+        top_probs = normalizers.new_empty((normalizers.numel(), request.top_k))
+        top_ids = request.rows.new_empty((normalizers.numel(), request.top_k))
+        # Bound the temporary logits allocation while selecting top candidates.
+        for offset in range(0, request.rows.numel(), 256):
+            chunk = slice(offset, offset + 256)
+            rows = request.rows[chunk]
+            draft_ids = request.draft_ids[chunk].long()
+            lse = normalizers[chunk]
+            proposal_logits = target_logits[rows, draft_ids.clamp(0, vocab_size - 1)]
+            proposal_logits = proposal_logits.masked_fill(
+                draft_ids >= vocab_size, float("-inf")
+            )
+            proposals[chunk] = (proposal_logits.float() - lse).exp()
+            if request.top_k:
+                values, ids = target_logits[rows, :vocab_size].topk(request.top_k)
+                top_probs[chunk] = (values.float() - lse[:, None]).exp()
+                top_ids[chunk] = ids
+        request.scores = proposals, top_probs, top_ids
 
     # Precompute the running joint ratio and residual mass for block
     # verification.
