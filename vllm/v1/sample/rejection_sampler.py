@@ -498,7 +498,8 @@ def rejection_sample(
         ).squeeze(1)
         top_probs, top_ids = target_probs.topk(target_probability_request.top_k)
         dtype = target_probability_request.logits_dtype or target_logits.dtype
-        target_probability_request.set_scores(proposals, top_probs.to(dtype), top_ids)
+        top_probs = target_probability_request.pack_top_probs(top_probs).to(dtype)
+        target_probability_request.scores = proposals, top_probs, top_ids
     if sampling_metadata.all_greedy:
         return output_token_ids
 

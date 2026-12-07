@@ -68,7 +68,7 @@ class ObservabilityConfig:
     scoring. 0 reports only the draft token probabilities (empty top-k rows)."""
 
     include_topk_res: bool = False
-    """Append 1 minus the top-k probability sum to each reported probability row."""
+    """Append 1 minus the FP32 top-k probability sum before casting for export."""
 
     kv_cache_metrics: bool = False
     """Enable KV cache residency metrics (lifetime, idle time, reuse gaps).

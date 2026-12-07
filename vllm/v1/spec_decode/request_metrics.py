@@ -19,12 +19,12 @@ class TargetProbabilityRequest:
     include_topk_res: bool = False
     logits_dtype: torch.dtype | None = None
 
-    def set_scores(
-        self, proposal: torch.Tensor, top: torch.Tensor, ids: torch.Tensor
-    ) -> None:
+    def pack_top_probs(self, top: torch.Tensor) -> torch.Tensor:
+        """Pack the residual before the caller casts probabilities for export."""
         if self.include_topk_res:
-            top = torch.cat((top, 1 - top.sum(-1, keepdim=True)), dim=-1)
-        self.scores = proposal, top, ids
+            top = top.float()
+            return torch.cat((top, 1 - top.sum(-1, keepdim=True)), dim=-1)
+        return top
 
 
 def collect_spec_decode_steps(

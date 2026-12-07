@@ -1192,7 +1192,7 @@ def rejection_sample(
             )
         proposals = normalizers.new_empty(normalizers.shape)
         top_probs = target_logits.new_empty(
-            (normalizers.numel(), request.top_k),
+            (normalizers.numel(), request.top_k + request.include_topk_res),
             dtype=request.logits_dtype or target_logits.dtype,
         )
         top_ids = draft_rows.new_empty((normalizers.numel(), request.top_k))
@@ -1209,9 +1209,13 @@ def rejection_sample(
             proposals[chunk] = (proposal_logits.float() - lse).exp()
             if request.top_k:
                 values, ids = target_logits[rows, :vocab_size].topk(request.top_k)
-                top_probs[chunk] = (values.float() - lse[:, None]).exp()
+                top_probs[chunk] = request.pack_top_probs(
+                    (values.float() - lse[:, None]).exp()
+                )
                 top_ids[chunk] = ids
-        request.set_scores(proposals, top_probs, top_ids)
+            elif request.include_topk_res:
+                top_probs[chunk] = 1
+        request.scores = proposals, top_probs, top_ids
 
     # Precompute the running joint ratio and residual mass for block
     # verification.
