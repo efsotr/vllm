@@ -4344,7 +4344,9 @@ class GPUModelRunner(
         probability_request = None
         top_k = self.observability_config.target_draft_token_top_k_prob
         if collect_full and top_k >= 0:
-            probability_request = TargetProbabilityRequest(top_k)
+            probability_request = TargetProbabilityRequest(
+                top_k, include_topk_res=self.observability_config.include_topk_res
+            )
 
         # Apply structured output bitmasks if present.
         if grammar_output is not None:

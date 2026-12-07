@@ -124,7 +124,9 @@ class SpeculativeDecodingMetrics(OpenAIBaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     target_top_k_p: list[list[list[float | None]]] | None = Field(
-        default=None, exclude_if=lambda value: value is None
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Target top-k probabilities, optionally followed by residual mass.",
     )
     target_top_k_ids: list[list[list[int]]] | None = Field(
         default=None, exclude_if=lambda value: value is None

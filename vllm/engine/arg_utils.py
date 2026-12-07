@@ -728,6 +728,7 @@ class EngineArgs:
     per_request_spec_decode_metrics: Literal["none", "summary", "detailed", "full"] = (
         ObservabilityConfig.per_request_spec_decode_metrics
     )
+    include_topk_res: bool = ObservabilityConfig.include_topk_res
     target_draft_token_top_k_prob: int = (
         ObservabilityConfig.target_draft_token_top_k_prob
     )
@@ -1661,6 +1662,9 @@ class EngineArgs:
             **observability_kwargs["per_request_spec_decode_metrics"],
         )
         observability_group.add_argument(
+            "--include-topk-res", **observability_kwargs["include_topk_res"]
+        )
+        observability_group.add_argument(
             "--target-draft-token-top-k-prob",
             **observability_kwargs["target_draft_token_top_k_prob"],
         )
@@ -2188,6 +2192,7 @@ class EngineArgs:
             collect_detailed_traces=self.collect_detailed_traces,
             per_request_spec_decode_metrics=self.per_request_spec_decode_metrics,
             target_draft_token_top_k_prob=self.target_draft_token_top_k_prob,
+            include_topk_res=self.include_topk_res,
             kv_cache_metrics=self.kv_cache_metrics,
             kv_cache_metrics_sample=self.kv_cache_metrics_sample,
             custom_histogram_buckets=self.custom_histogram_buckets,

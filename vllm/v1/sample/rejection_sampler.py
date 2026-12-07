@@ -167,6 +167,8 @@ class RejectionSampler(nn.Module):
         # separate storage from the original `logits` tensor. Therefore,
         # it is safe to update `target_logits` in place.
         raw_target_logits = logits[target_logits_indices]
+        if target_probability_request is not None:
+            target_probability_request.logits_dtype = raw_target_logits.dtype
         # Use float32 for the target_logits.
         raw_target_logits = raw_target_logits.to(torch.float32)
         target_logits = raw_target_logits
@@ -495,7 +497,8 @@ def rejection_sample(
             1, draft_token_ids.long().clamp_min(0)[:, None]
         ).squeeze(1)
         top_probs, top_ids = target_probs.topk(target_probability_request.top_k)
-        target_probability_request.scores = proposals, top_probs, top_ids
+        dtype = target_probability_request.logits_dtype or target_logits.dtype
+        target_probability_request.set_scores(proposals, top_probs.to(dtype), top_ids)
     if sampling_metadata.all_greedy:
         return output_token_ids
 

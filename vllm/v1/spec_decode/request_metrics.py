@@ -16,6 +16,15 @@ class TargetProbabilityRequest:
     # V2 indexes the verifier's packed logits. V1 already has draft-only probabilities.
     packed_draft_rows: tuple[torch.Tensor, torch.Tensor] | None = None
     scores: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
+    include_topk_res: bool = False
+    logits_dtype: torch.dtype | None = None
+
+    def set_scores(
+        self, proposal: torch.Tensor, top: torch.Tensor, ids: torch.Tensor
+    ) -> None:
+        if self.include_topk_res:
+            top = torch.cat((top, 1 - top.sum(-1, keepdim=True)), dim=-1)
+        self.scores = proposal, top, ids
 
 
 def collect_spec_decode_steps(
@@ -33,6 +42,7 @@ def collect_spec_decode_steps(
         top_probs = top.tolist()
         top_ids = indices.tolist()
         top_k = probability_request.top_k
+        num_probs = top_k + probability_request.include_topk_res
 
     steps = {}
     offset = 0
@@ -52,7 +62,7 @@ def collect_spec_decode_steps(
                     for value in values
                 ]
                 for token_id, values in zip(ids, top_probs[offset:end])
-            ] + [[None] * top_k for _ in range(padding)]
+            ] + [[None] * num_probs for _ in range(padding)]
             step.target_top_k_ids = [
                 values if token_id >= 0 else [-1] * top_k
                 for token_id, values in zip(ids, top_ids[offset:end])

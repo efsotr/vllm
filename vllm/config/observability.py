@@ -67,6 +67,9 @@ class ObservabilityConfig:
     token and the top k target candidates at each draft position. -1 disables
     scoring. 0 reports only the draft token probabilities (empty top-k rows)."""
 
+    include_topk_res: bool = False
+    """Append 1 minus the top-k probability sum to each reported probability row."""
+
     kv_cache_metrics: bool = False
     """Enable KV cache residency metrics (lifetime, idle time, reuse gaps).
     Uses sampling to minimize overhead.

@@ -1191,7 +1191,10 @@ def rejection_sample(
                 padded_vocab_num_blocks,
             )
         proposals = normalizers.new_empty(normalizers.shape)
-        top_probs = normalizers.new_empty((normalizers.numel(), request.top_k))
+        top_probs = target_logits.new_empty(
+            (normalizers.numel(), request.top_k),
+            dtype=request.logits_dtype or target_logits.dtype,
+        )
         top_ids = draft_rows.new_empty((normalizers.numel(), request.top_k))
         # Bound the temporary logits allocation while selecting top candidates.
         for offset in range(0, draft_rows.numel(), 256):
@@ -1208,7 +1211,7 @@ def rejection_sample(
                 values, ids = target_logits[rows, :vocab_size].topk(request.top_k)
                 top_probs[chunk] = (values.float() - lse[:, None]).exp()
                 top_ids[chunk] = ids
-        request.scores = proposals, top_probs, top_ids
+        request.set_scores(proposals, top_probs, top_ids)
 
     # Precompute the running joint ratio and residual mass for block
     # verification.
