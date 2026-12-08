@@ -1666,6 +1666,12 @@ class VllmConfig:
             )
 
         if (
+            self.observability_config.include_draft_prob
+            and not self.use_v2_model_runner
+        ):
+            raise ValueError("--include-draft-prob requires Model Runner V2.")
+
+        if (
             self.observability_config.per_request_spec_decode_metrics == "full"
             and self.model_config is not None
             and self.observability_config.target_draft_token_top_k_prob

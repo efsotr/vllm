@@ -306,6 +306,7 @@ class RejectionSampler:
         bonus_tokens: int = 1,
         target_top_k: int = -1,
         include_topk_res: bool = False,
+        include_draft_prob: bool = False,
     ) -> tuple[
         torch.Tensor,
         torch.Tensor,
@@ -366,11 +367,12 @@ class RejectionSampler:
                     device=logits.device,
                 )
                 draft_ids = draft_sampled[lo + rows + bonus_tokens]
-                if target_top_k >= 0:
+                if target_top_k >= 0 or include_draft_prob:
                     probability_request = TargetProbabilityRequest(
                         target_top_k,
                         packed_draft_rows=(rows, draft_ids),
                         include_topk_res=include_topk_res,
+                        include_draft_prob=include_draft_prob,
                         logits_dtype=logits.dtype,
                     )
             # draft_logits uses persistent request-state indices and stays global.
@@ -464,6 +466,7 @@ class RejectionSampler:
         bonus_tokens: int = 1,
         target_top_k: int = -1,
         include_topk_res: bool = False,
+        include_draft_prob: bool = False,
     ) -> SamplerOutput:
         # NOTE(woosuk): We intentionally compute num_nans before sampling to make clear
         # that num_nans is computed before applying penalties and temperature.
@@ -508,6 +511,7 @@ class RejectionSampler:
             bonus_tokens,
             target_top_k,
             include_topk_res,
+            include_draft_prob,
         )
 
         num_sampled, num_rejected = get_num_sampled_and_rejected(

@@ -67,6 +67,9 @@ class ObservabilityConfig:
     token and the top k target candidates at each draft position. -1 disables
     scoring. 0 reports only the draft token probabilities (empty top-k rows)."""
 
+    include_draft_prob: bool = False
+    """Report draft proposal probabilities with V2 full speculative metrics."""
+
     include_topk_res: bool = False
     """Append 1 minus the FP32 top-k probability sum before casting for export."""
 

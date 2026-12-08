@@ -18,6 +18,8 @@ class TargetProbabilityRequest:
     scores: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
     include_topk_res: bool = False
     logits_dtype: torch.dtype | None = None
+    include_draft_prob: bool = False
+    draft_probs: torch.Tensor | None = None
 
     def pack_top_probs(self, top: torch.Tensor) -> torch.Tensor:
         """Pack the residual before the caller casts probabilities for export."""
@@ -35,8 +37,10 @@ def collect_spec_decode_steps(
     probability_request: TargetProbabilityRequest | None = None,
 ) -> dict[str, SpecDecodeStep]:
     token_ids = draft_ids.tolist()
-    if probability_request is not None:
-        assert probability_request.scores is not None
+    draft_probs = None
+    if probability_request is not None and probability_request.draft_probs is not None:
+        draft_probs = probability_request.draft_probs.tolist()
+    if probability_request is not None and probability_request.scores is not None:
         proposal, top, indices = probability_request.scores
         proposal_probs = proposal.tolist()
         top_probs = top.tolist()
@@ -51,7 +55,12 @@ def collect_spec_decode_steps(
         ids = token_ids[offset:end]
         padding = block_size - length
         step = SpecDecodeStep(draft_propose_token_ids=ids + [-1] * padding)
-        if probability_request is not None:
+        if draft_probs is not None:
+            step.draft_propose_token_ids_p = [
+                value if token_id >= 0 and math.isfinite(value) else None
+                for token_id, value in zip(ids, draft_probs[offset:end])
+            ] + [None] * padding
+        if probability_request is not None and probability_request.scores is not None:
             step.target_propose_token_ids_p = [
                 value if token_id >= 0 and math.isfinite(value) else None
                 for token_id, value in zip(ids, proposal_probs[offset:end])

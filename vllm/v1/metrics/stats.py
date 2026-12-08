@@ -431,6 +431,10 @@ class RequestSpecDecodeMetrics:
             result["draft_propose_token_ids"] = [
                 step.draft_propose_token_ids for step in self.full_steps
             ]
+            if self.full_steps[0].draft_propose_token_ids_p is not None:
+                result["draft_propose_token_ids_p"] = [
+                    step.draft_propose_token_ids_p for step in self.full_steps
+                ]
             if self.full_steps[0].target_propose_token_ids_p is not None:
                 result["target_propose_token_ids_p"] = [
                     step.target_propose_token_ids_p for step in self.full_steps

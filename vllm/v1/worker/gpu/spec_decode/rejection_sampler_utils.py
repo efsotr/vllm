@@ -1047,6 +1047,52 @@ def _target_log_normalizers_kernel(
     tl.store(output_ptr + index, lse)
 
 
+@triton.jit
+def _draft_proposal_probs_kernel(
+    rows_ptr,
+    proposed_ids_ptr,
+    idx_mapping_ptr,
+    local_pos_ptr,
+    temperature_ptr,
+    draft_logits_ptr,
+    draft_stride_req,
+    draft_stride_step,
+    draft_local_max_ptr,
+    draft_local_sumexp_ptr,
+    output_ptr,
+    vocab_size,
+    VOCAB_BLOCKS: tl.constexpr,
+    PADDED_VOCAB_BLOCKS: tl.constexpr,
+):
+    index = tl.program_id(0)
+    row = tl.load(rows_ptr + index)
+    token = tl.load(proposed_ids_ptr + index)
+    req = tl.load(idx_mapping_ptr + row).to(tl.int64)
+    temp = tl.load(temperature_ptr + req)
+    prob = 0.0
+    if token >= 0 and token < vocab_size:
+        prob = 1.0
+        if temp != 0.0:
+            step = tl.load(local_pos_ptr + row)
+            logit = tl.load(
+                draft_logits_ptr
+                + req * draft_stride_req
+                + step * draft_stride_step
+                + token
+            ).to(tl.float32)
+            lse = _compute_global_logsumexp(
+                draft_local_max_ptr,
+                VOCAB_BLOCKS,
+                draft_local_sumexp_ptr,
+                VOCAB_BLOCKS,
+                row,
+                VOCAB_BLOCKS,
+                PADDED_VOCAB_BLOCKS,
+            )
+            prob = tl.exp(logit / temp - lse)
+    tl.store(output_ptr + index, prob)
+
+
 def rejection_sample(
     # [num_logits, V]
     target_logits: torch.Tensor,
@@ -1172,12 +1218,42 @@ def rejection_sample(
         num_speculative_steps,
         BLOCK_SIZE=VOCAB_BLOCK_SIZE,
         HAS_DRAFT_LOGITS=has_draft_logits,
-        REPORT_TARGET_PROBS=target_probability_request is not None,
+        REPORT_TARGET_PROBS=(
+            target_probability_request is not None
+            and target_probability_request.top_k >= 0
+        ),
     )
 
-    if target_probability_request is not None:
+    request = target_probability_request
+    if request is not None and request.include_draft_prob:
+        assert request.packed_draft_rows is not None
+        rows, proposed_ids = request.packed_draft_rows
+        if draft_logits is None:
+            request.draft_probs = (proposed_ids >= 0).float()
+        else:
+            request.draft_probs = draft_logits.new_empty(
+                rows.numel(), dtype=torch.float32
+            )
+            if rows.numel():
+                _draft_proposal_probs_kernel[(rows.numel(),)](
+                    rows,
+                    proposed_ids,
+                    expanded_idx_mapping,
+                    expanded_local_pos,
+                    temperature,
+                    draft_logits,
+                    draft_logits_stride_0,
+                    draft_logits_stride_1,
+                    draft_local_max,
+                    draft_local_sumexp,
+                    request.draft_probs,
+                    vocab_size,
+                    vocab_num_blocks,
+                    padded_vocab_num_blocks,
+                )
+
+    if request is not None and request.top_k >= 0:
         # Reuse the verifier's block statistics for the selected token probabilities.
-        request = target_probability_request
         assert request.packed_draft_rows is not None
         draft_rows, proposed_ids = request.packed_draft_rows
         normalizers = target_logits.new_empty(draft_rows.numel(), dtype=torch.float32)

@@ -267,6 +267,7 @@ class SpecDecodeStep:
     target_propose_token_ids_p: list[float | None] | None = None
     target_top_k_p: list[list[float | None]] | None = None
     target_top_k_ids: list[list[int]] | None = None
+    draft_propose_token_ids_p: list[float | None] | None = None
 
 
 # ModelRunnerOutput is serialized and sent to the scheduler process.
