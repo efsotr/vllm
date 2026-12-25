@@ -120,10 +120,10 @@ def update_dflash(config_dict: dict, pre_trained_config: dict) -> None:
         "target_layer_ids": [i - 1 for i in aux_layer_ids],
         "sample_from_anchor": config_dict.get("sample_from_anchor", False),
     }
-    # Speculators full-attention layers always see the entire draft block.
-    # For causal SWA, let _dflash_layer_causal resolve each layer by type.
-    if config_dict.get("sliding_window_non_causal", True):
-        pre_trained_config["dflash_config"]["causal"] = False
+    # Enable causal masking in SWA for vllm-project/speculators models
+    pre_trained_config["dflash_config"]["causal"] = not config_dict.get(
+        "sliding_window_non_causal", True
+    )
 
 
 @register_speculator("dflash2")
