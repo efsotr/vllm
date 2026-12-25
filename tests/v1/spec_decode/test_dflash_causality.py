@@ -16,6 +16,7 @@ from vllm.model_executor.models.qwen3_dflash import (
     _get_dflash_fc_input_size,
     dflash_has_any_non_causal,
 )
+from vllm.transformers_utils.configs.speculators.algos import update_dflash
 from vllm.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
     get_eagle3_aux_layers_from_config,
 )
@@ -65,6 +66,25 @@ def _config(num_hidden_layers, layer_types=None, causal_override=None, is_causal
 )
 def test_dflash_has_any_non_causal(config, expected):
     assert dflash_has_any_non_causal(config) is expected
+
+
+@pytest.mark.parametrize(
+    "options,expected",
+    [
+        ({"sliding_window_non_causal": False}, [False, True]),
+        ({"sliding_window_non_causal": True}, [False, False]),
+        ({}, [False, False]),
+    ],
+)
+def test_speculators_dflash_swa_flag_only_affects_sliding_layers(options, expected):
+    converted = {"layer_types": ["full_attention", "sliding_attention"]}
+    update_dflash(
+        {"aux_hidden_state_layer_ids": [2], "mask_token_id": 42, **options},
+        converted,
+    )
+    config = SimpleNamespace(num_hidden_layers=2, **converted)
+    assert dflash_has_any_non_causal(config)
+    assert [_dflash_layer_causal(config, i) for i in range(2)] == expected
 
 
 def test_dflash_layer_causal_is_per_layer():
