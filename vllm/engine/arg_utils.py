@@ -728,6 +728,7 @@ class EngineArgs:
     per_request_spec_decode_metrics: Literal["none", "summary", "detailed", "full"] = (
         ObservabilityConfig.per_request_spec_decode_metrics
     )
+    spec_topk_fp32: bool = ObservabilityConfig.spec_topk_fp32
     include_draft_prob: bool = ObservabilityConfig.include_draft_prob
     include_topk_res: bool = ObservabilityConfig.include_topk_res
     target_draft_token_top_k_prob: int = (
@@ -1663,6 +1664,9 @@ class EngineArgs:
             **observability_kwargs["per_request_spec_decode_metrics"],
         )
         observability_group.add_argument(
+            "--spec-topk-fp32", **observability_kwargs["spec_topk_fp32"]
+        )
+        observability_group.add_argument(
             "--include-draft-prob", **observability_kwargs["include_draft_prob"]
         )
         observability_group.add_argument(
@@ -2196,6 +2200,7 @@ class EngineArgs:
             collect_detailed_traces=self.collect_detailed_traces,
             per_request_spec_decode_metrics=self.per_request_spec_decode_metrics,
             target_draft_token_top_k_prob=self.target_draft_token_top_k_prob,
+            spec_topk_fp32=self.spec_topk_fp32,
             include_draft_prob=self.include_draft_prob,
             include_topk_res=self.include_topk_res,
             kv_cache_metrics=self.kv_cache_metrics,

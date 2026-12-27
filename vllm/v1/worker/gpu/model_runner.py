@@ -1656,6 +1656,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 bonus_tokens=self.model_state.num_new_sampled_tokens_per_step,
                 target_top_k=self.observability_config.target_draft_token_top_k_prob,
                 include_draft_prob=self.observability_config.include_draft_prob,
+                spec_topk_fp32=self.observability_config.spec_topk_fp32,
                 include_topk_res=self.observability_config.include_topk_res,
             )
 

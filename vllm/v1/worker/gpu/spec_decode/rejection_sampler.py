@@ -307,6 +307,7 @@ class RejectionSampler:
         target_top_k: int = -1,
         include_topk_res: bool = False,
         include_draft_prob: bool = False,
+        spec_topk_fp32: bool = False,
     ) -> tuple[
         torch.Tensor,
         torch.Tensor,
@@ -373,7 +374,7 @@ class RejectionSampler:
                         packed_draft_rows=(rows, draft_ids),
                         include_topk_res=include_topk_res,
                         include_draft_prob=include_draft_prob,
-                        logits_dtype=logits.dtype,
+                        logits_dtype=torch.float32 if spec_topk_fp32 else logits.dtype,
                     )
             # draft_logits uses persistent request-state indices and stays global.
             processed_logits, sampled, num_sampled = self._verify(
@@ -467,6 +468,7 @@ class RejectionSampler:
         target_top_k: int = -1,
         include_topk_res: bool = False,
         include_draft_prob: bool = False,
+        spec_topk_fp32: bool = False,
     ) -> SamplerOutput:
         # NOTE(woosuk): We intentionally compute num_nans before sampling to make clear
         # that num_nans is computed before applying penalties and temperature.
@@ -512,6 +514,7 @@ class RejectionSampler:
             target_top_k,
             include_topk_res,
             include_draft_prob,
+            spec_topk_fp32,
         )
 
         num_sampled, num_rejected = get_num_sampled_and_rejected(
